@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 struct ContentView: View {
     @EnvironmentObject var player: PlayerManager
@@ -12,7 +13,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if player.songs.isEmpty {
                     ContentUnavailableView("还没有歌", systemImage: "music.note.list",
-                        description: Text("点右上角导入本地音乐，或添加网盘/直链"))
+                        description: Text("点右上角导入本地音乐，或粘贴 mp3/wav 直链在线听"))
                         .frame(maxHeight: .infinity)
                 } else {
                     List {
@@ -41,7 +42,7 @@ struct ContentView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("导入本地音乐", systemImage: "folder") { showImporter = true }
-                        Button("添加网盘/直链", systemImage: "link") { showLinkSheet = true }
+                        Button("在线直链听歌", systemImage: "link") { showLinkSheet = true }
                     } label: { Image(systemName: "plus") }
                 }
             }
@@ -72,6 +73,12 @@ struct ContentView: View {
                 Spacer()
                 Text(fmt(player.duration)).font(.caption).monospacedDigit()
             }
+            if player.isBuffering {
+                HStack(spacing: 6) { ProgressView(); Text("在线缓冲中…").font(.caption).foregroundStyle(.secondary) }
+            }
+            if !player.errorMessage.isEmpty {
+                Text(player.errorMessage).font(.caption).foregroundStyle(.red)
+            }
             HStack {
                 Text(cur.title).lineLimit(1).font(.subheadline)
                 Spacer()
@@ -93,22 +100,29 @@ struct NetdiskImportView: View {
     @State private var link = ""
     @State private var title = ""
     @State private var msg = ""
+    @State private var forceDirect = false
     var body: some View {
         NavigationStack {
             Form {
                 Section("链接") {
-                    TextField("夸克/百度分享链，或 mp3 直链", text: $link, axis: .vertical)
+                    TextField("粘贴 mp3 / wav / m4a / m3u8 直链", text: $link, axis: .vertical)
                         .autocapitalization(.none).keyboardType(.URL)
                     TextField("歌名（可选）", text: $title)
                 }
                 Section {
-                    Button("添加") { msg = player.importLink(link, title: title) }
+                    Toggle("这是直链音频（无后缀链接勾选）", isOn: $forceDirect)
+                    Button("从剪贴板粘贴") { link = UIPasteboard.general.string ?? link }
+                    Button("添加并立即播放") {
+                        msg = player.importLink(link, title: title, forceDirect: forceDirect, playNow: true)
+                        if msg.contains("已加入") { dismiss() }
+                    }
+                    Button("只添加不播放") { msg = player.importLink(link, title: title, forceDirect: forceDirect) }
                     if !msg.isEmpty { Text(msg).font(.footnote).foregroundStyle(.secondary) }
                 } footer: {
-                    Text("直链音频可直接播放。夸克/百度分享链没有公开直链接口，保存后点歌曲会跳到对应 App 打开，下载到手机后再「导入本地音乐」。")
+                    Text("在线直链：mp3/wav/m4a/aac/flac/m3u8 链接粘贴即可在线播放、后台播放。夸克/百度分享链没有公开直链接口，不能直连播放，保存后点歌曲跳对应 App，下载后再导入本地。")
                 }
             }
-            .navigationTitle("添加链接")
+            .navigationTitle("在线直链听歌")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } } }
         }
     }

@@ -10,6 +10,9 @@ final class PlayerManager: ObservableObject {
     @Published var isPlaying = false
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
+    @Published var isBuffering = false
+    @Published var errorMessage = ""
+    private var statusObserver: NSKeyValueObservation?
 
     private var player: AVPlayer?
     private var timer: AnyCancellable?
@@ -48,15 +51,19 @@ final class PlayerManager: ObservableObject {
     // MARK: 网盘/直链导入
     /// 直链音频(mp3/m4a/aac/wav/flac)可直接流播；夸克/百度分享链无公开直链接口，
     /// 保存为条目，点击时跳对应 App/浏览器打开，用户下载后用「导入本地」加入。
-    func importLink(_ raw: String, title: String) -> String {
+    func importLink(_ raw: String, title: String, forceDirect: Bool = false, playNow: Bool = false) -> String {
         let link = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let u = URL(string: link), u.scheme?.hasPrefix("http") == true else { return "链接格式不对" }
         let host = u.host ?? ""
         let ext = u.pathExtension.lowercased()
-        if ["mp3","m4a","aac","wav","flac","ogg"].contains(ext) {
-            add(Song(title: title.isEmpty ? u.deletingPathExtension().lastPathComponent : title,
-                     urlString: link, isRemote: true, source: "直链"))
-            return "已加入，可直接播放"
+        let audioExts = ["mp3","m4a","aac","wav","flac","ogg","opus","m3u8","m3u"]
+        // 直链判定：后缀是音频/流媒体，或用户手动勾选“这是直链音频”（无后缀/带签名参数的链接）
+        if forceDirect || audioExts.contains(ext) {
+            let name = title.isEmpty ? (u.deletingPathExtension().lastPathComponent.isEmpty ? "在线歌曲" : u.deletingPathExtension().lastPathComponent) : title
+            let song = Song(title: name, urlString: link, isRemote: true, source: "直链")
+            add(song)
+            if playNow { play(song) }
+            return "已加入在线直链，可直接播放"
         }
         let source = host.contains("quark") ? "夸克" : (host.contains("baidu") ? "百度网盘" : "网盘")
         add(Song(title: title.isEmpty ? "\(source)分享" : title,
@@ -72,7 +79,23 @@ final class PlayerManager: ObservableObject {
             UIApplication.shared.open(url); return
         }
         current = song
-        player = AVPlayer(url: url)
+        errorMessage = ""; isBuffering = song.isRemote; duration = 0; currentTime = 0
+        let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 10
+        player = AVPlayer(playerItem: item)
+        player?.automaticallyWaitsToMinimizeStalling = true
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self] it, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch it.status {
+                case .readyToPlay: self.isBuffering = false
+                case .failed:
+                    self.isBuffering = false; self.isPlaying = false
+                    self.errorMessage = "播放失败：链接可能失效、需登录或不是音频直链"
+                default: break
+                }
+            }
+        }
         player?.play(); isPlaying = true
         timer?.cancel()
         timer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
@@ -81,6 +104,7 @@ final class PlayerManager: ObservableObject {
                 self.currentTime = p.currentTime().seconds.isFinite ? p.currentTime().seconds : 0
                 if let d = p.currentItem?.duration.seconds, d.isFinite { self.duration = d }
                 self.isPlaying = p.rate > 0
+                if let it = p.currentItem { self.isBuffering = it.isPlaybackBufferEmpty && p.rate == 0 && it.status == .readyToPlay ? self.isBuffering : (it.status == .unknown) }
             }
         updateNowPlaying(song)
     }
